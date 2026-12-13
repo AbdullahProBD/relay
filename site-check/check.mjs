@@ -140,9 +140,15 @@ async function checkPage(browser, base, path, vpName) {
   for (const f of found.fonts) if (/error$/.test(f)) found.font.push(`font failed to load: ${f}`);
   await page.evaluate(() => scrollTo(0, 0));
   await page.waitForTimeout(500);
-  await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-full.png`), fullPage: true });
-  if (LOG_SHOTS === 'all') logged.push({ name: `${name}-full`, data: await page.screenshot({ type: 'jpeg', quality: 45, scale: 'css', fullPage: true }) });
-  found.shots.push(`screens/${name}-full.png`);
+  // a full-page picture that never finishes is itself a finding (often a height tied to the window, which grows as the picture is taken)
+  console.log(`  full-page picture ${path} ${vpName}, page ${await page.evaluate(() => document.documentElement.scrollHeight)}px tall`);
+  try {
+    await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-full.png`), fullPage: true, timeout: 20000 });
+    if (LOG_SHOTS === 'all') logged.push({ name: `${name}-full`, data: await page.screenshot({ type: 'jpeg', quality: 45, scale: 'css', fullPage: true, timeout: 20000 }) });
+    found.shots.push(`screens/${name}-full.png`);
+  } catch (e) {
+    found.screenshot = [`full-page picture failed: ${String(e.message).split('\n')[0].slice(0, 160)}`];
+  }
 
   try {
     const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -220,6 +226,7 @@ function problems(r) {
   if (FAIL_ON.has('request') && r.request.length) p.push('request');
   if (FAIL_ON.has('overflow') && r.overflow.length) p.push('overflow');
   if (FAIL_ON.has('hidden') && r.hidden.length) p.push('hidden');
+  if (r.screenshot?.length) p.push('screenshot');
   if (FAIL_ON.has('axe-serious') && r.axe.some((v) => v.impact === 'serious' || v.impact === 'critical')) p.push('axe');
   return p;
 }
