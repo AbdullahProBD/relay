@@ -56,6 +56,10 @@ on:
         description: Node.js version for the build and the checks
         type: string
         default: '24'
+      live-url:
+        description: Live address to check instead of the local build (e.g. https://example.vercel.app); the build still lists the pages
+        type: string
+        default: ''
       relay-ref:
         description: Branch or tag of the relay repository to take the check scripts from
         type: string
@@ -105,6 +109,7 @@ jobs:
           MENU_BUTTON: ${{ inputs.menu-button }}
           REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
           MOTION_FRAMES: ${{ inputs.motion-frames }}
+          LIVE_URL: ${{ inputs.live-url }}
         run: node check.mjs
 
       - name: Lighthouse
@@ -116,6 +121,7 @@ jobs:
           OUT_DIR: ${{ github.workspace }}/site-check-results
           LIGHTHOUSE_PAGES: ${{ inputs.lighthouse-pages }}
           LIGHTHOUSE_RUNS: ${{ inputs.lighthouse-runs }}
+          LIVE_URL: ${{ inputs.live-url }}
         run: |
           npm install -g lighthouse@13.8.0 --no-audit --no-fund
           export CHROME_PATH="$(command -v google-chrome || command -v chromium || true)"

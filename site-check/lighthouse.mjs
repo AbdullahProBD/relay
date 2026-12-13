@@ -3,6 +3,7 @@
 //   SITE_DIR, OUT_DIR as in check.mjs
 //   LIGHTHOUSE_PAGES  comma-separated paths (default: /)
 //   LIGHTHOUSE_RUNS   runs per page; the median run is reported (default: 3)
+//   LIVE_URL          when set, test this live site instead of serving SITE_DIR
 //   CHROME_PATH       Chrome to use (Lighthouse finds one if unset)
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile, appendFile } from 'node:fs/promises';
@@ -20,14 +21,16 @@ const LH = process.env.LIGHTHOUSE_BIN || 'lighthouse';
 const RUNS = Math.max(1, parseInt(process.env.LIGHTHOUSE_RUNS || '3', 10));
 
 await mkdir(OUT, { recursive: true });
-const { server, port } = await serve(SITE_DIR);
+const LIVE_URL = (process.env.LIVE_URL || '').trim().replace(/\/+$/, '');
+const { server, port } = LIVE_URL ? { server: null, port: 0 } : await serve(SITE_DIR);
+const base = LIVE_URL || `http://127.0.0.1:${port}`;
 const rows = [];
 for (const path of pages) {
   for (const form of ['mobile', 'desktop']) {
    const tries = [];
    for (let n = 1; n <= RUNS; n++) {
     const name = `${path === '/' ? 'home' : path.replace(/^\/|\/$/g, '').replace(/[^a-z0-9]+/gi, '-')}-${form}${RUNS > 1 ? '-run' + n : ''}`;
-    const args = [`http://127.0.0.1:${port}${path}`, '--quiet', '--output=json', '--output=html',
+    const args = [`${base}${path}`, '--quiet', '--output=json', '--output=html',
       `--output-path=${join(OUT, name)}`, '--chrome-flags=--headless=new --no-sandbox',
       '--only-categories=performance,accessibility,best-practices,seo'];
     if (form === 'desktop') args.push('--preset=desktop');
@@ -61,9 +64,9 @@ for (const path of pages) {
    rows.push({ ...pick, runs: tries.map((t) => t.error ? 'error' : t.performance).join(', ') });
   }
 }
-server.close();
+server?.close();
 await writeFile(join(OUT, 'scores.json'), JSON.stringify(rows, null, 2));
-const md = ['', '### Lighthouse', '', `| Page | Form | Performance${RUNS > 1 ? ' (median of ' + RUNS + ')' : ''} | Each run | Accessibility | Best practices | SEO | LCP | CLS | TBT |`, '|---|---|---|---|---|---|---|---|---|---|',
+const md = ['', `### Lighthouse${LIVE_URL ? ' (live: ' + LIVE_URL + ')' : ''}`, '', `| Page | Form | Performance${RUNS > 1 ? ' (median of ' + RUNS + ')' : ''} | Each run | Accessibility | Best practices | SEO | LCP | CLS | TBT |`, '|---|---|---|---|---|---|---|---|---|---|',
   ...rows.map((r) => r.error ? `| ${r.path} | ${r.form} | error: ${r.error.replace(/\|/g, '/').replace(/\n/g, ' ')} |||||||| `
     : `| ${r.path} | ${r.form} | ${r.performance} | ${r.runs} | ${r.accessibility} | ${r.bestPractices} | ${r.seo} | ${r.lcp} | ${r.cls} | ${r.tbt} |`),
   '', 'SEO scores are low on purpose when a site is set to noindex.', ''].join('\n');

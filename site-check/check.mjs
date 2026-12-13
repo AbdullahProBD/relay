@@ -9,6 +9,8 @@
 //   PAGES         comma-separated paths to check (default: every .html file in SITE_DIR)
 //   MENU_BUTTON   CSS selector of the mobile menu button; when set, the open menu is captured on mobile
 //   REVEAL_SELECTOR  elements that animate in on scroll (default: [data-reveal])
+//   LIVE_URL      when set, check this live site (e.g. https://example.com) instead of serving SITE_DIR;
+//                 SITE_DIR is still used to list the pages when PAGES is empty
 //   FAIL_ON       comma list of problem kinds that fail the run
 //                 (default: console,font,pageerror,request,overflow,hidden,axe-serious)
 import { chromium } from 'playwright';
@@ -249,8 +251,10 @@ function markdown(results, rm) {
 }
 
 await mkdir(join(OUT_DIR, 'screens'), { recursive: true });
-const { server, port } = await serve(SITE_DIR);
-const base = `http://127.0.0.1:${port}`;
+const LIVE_URL = (process.env.LIVE_URL || '').trim().replace(/\/+$/, '');
+const { server, port } = LIVE_URL ? { server: null, port: 0 } : await serve(SITE_DIR);
+const base = LIVE_URL || `http://127.0.0.1:${port}`;
+if (LIVE_URL) console.log(`Checking the live site at ${LIVE_URL}`);
 const pages = process.env.PAGES ? process.env.PAGES.split(',').map((s) => s.trim()).filter(Boolean) : await htmlPages(SITE_DIR);
 const browser = await chromium.launch();
 const results = [];
@@ -264,7 +268,7 @@ for (const path of pages) {
 const rm = await reducedMotionCheck(browser, base);
 if (MOTION_FRAMES.length) await motionFrames(browser, base);
 await browser.close();
-server.close();
+server?.close();
 
 const md = markdown(results, rm);
 await writeFile(join(OUT_DIR, 'report.json'), JSON.stringify({ pages, results, reducedMotion: rm }, null, 2));
