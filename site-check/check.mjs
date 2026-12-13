@@ -92,13 +92,14 @@ async function checkPage(browser, base, path, vpName) {
   if (LOG_SHOTS !== 'none') logged.push({ name: `${name}-first-screen`, data: await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css' }) });
   found.shots.push(`screens/${name}-first-screen.png`);
 
+  await scrollThrough(page);
+  // read the motion state after scrolling, since a site may load its animation library on first scroll
+  await page.waitForTimeout(600);
   found.motion = await page.evaluate(() => ({
     svm: window.SVM || null,
     gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger,
     motionOk: document.documentElement.classList.contains('motion-ok'),
   }));
-
-  await scrollThrough(page);
 
   found.overflow = await page.evaluate(() => {
     const vw = document.documentElement.clientWidth;
