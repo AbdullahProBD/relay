@@ -10,7 +10,7 @@
 //   MENU_BUTTON   CSS selector of the mobile menu button; when set, the open menu is captured on mobile
 //   REVEAL_SELECTOR  elements that animate in on scroll (default: [data-reveal])
 //   FAIL_ON       comma list of problem kinds that fail the run
-//                 (default: console,pageerror,request,overflow,hidden,axe-serious)
+//                 (default: console,font,pageerror,request,overflow,hidden,axe-serious)
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -23,7 +23,7 @@ const MENU_BUTTON = process.env.MENU_BUTTON || '';
 const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
 const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | none
 const logged = [];
-const FAIL_ON = new Set((process.env.FAIL_ON || 'console,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
+const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
 
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
@@ -67,8 +67,10 @@ async function scrollThrough(page) {
 async function checkPage(browser, base, path, vpName) {
   const ctx = await browser.newContext({ ...viewports[vpName] });
   const page = await ctx.newPage();
-  const found = { path, viewport: vpName, console: [], pageerror: [], request: [], overflow: [], hidden: [], axe: [], motion: null, shots: [] };
+  const found = { path, viewport: vpName, font: [], fonts: [], console: [], pageerror: [], request: [], overflow: [], hidden: [], axe: [], motion: null, shots: [] };
   page.on('console', (m) => {
+    // a font the browser rejects is only a warning in the console, but it means a fallback font or a second download
+    if (m.type() === 'warning' && /font|OTS/i.test(m.text())) { found.font.push(m.text().slice(0, 300)); return; }
     if (m.type() !== 'error') return;
     // the not-found probe answers 404 on purpose; Chromium logs that as an error
     if (path === '/this-page-does-not-exist' && /status of 404/.test(m.text()) && (m.location()?.url || '') === base + path) return;
@@ -129,6 +131,8 @@ async function checkPage(browser, base, path, vpName) {
     return out.slice(0, 10);
   }, REVEAL);
 
+  found.fonts = await page.evaluate(() => [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`));
+  for (const f of found.fonts) if (/error$/.test(f)) found.font.push(`font failed to load: ${f}`);
   await page.evaluate(() => scrollTo(0, 0));
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-full.png`), fullPage: true });
@@ -174,6 +178,7 @@ async function reducedMotionCheck(browser, base) {
 function problems(r) {
   const p = [];
   if (FAIL_ON.has('console') && r.console.length) p.push('console');
+  if (FAIL_ON.has('font') && r.font.length) p.push('font');
   if (FAIL_ON.has('pageerror') && r.pageerror.length) p.push('pageerror');
   if (FAIL_ON.has('request') && r.request.length) p.push('request');
   if (FAIL_ON.has('overflow') && r.overflow.length) p.push('overflow');
@@ -186,11 +191,11 @@ function markdown(results, rm) {
   const lines = ['## Site check', ''];
   const bad = results.filter((r) => problems(r).length);
   lines.push(bad.length ? `**${bad.length} of ${results.length} page views have problems.**` : `**All ${results.length} page views passed.**`, '');
-  lines.push('| Page | View | Console | Script errors | Failed requests | Overflow | Stayed hidden | Accessibility | GSAP |');
-  lines.push('|---|---|---|---|---|---|---|---|---|');
+  lines.push('| Page | View | Console | Fonts | Script errors | Failed requests | Overflow | Stayed hidden | Accessibility | GSAP |');
+  lines.push('|---|---|---|---|---|---|---|---|---|---|');
   for (const r of results) {
     const axe = r.axe.length ? r.axe.map((v) => `${v.id} (${v.impact}, ${v.count})`).join('<br>') : '0';
-    lines.push(`| ${r.path} | ${r.viewport} | ${r.console.length} | ${r.pageerror.length} | ${r.request.length} | ${r.overflow.length ? 'yes' : 'no'} | ${r.hidden.length} | ${axe} | ${r.motion?.gsap && r.motion?.scrollTrigger ? 'yes' : 'no'} |`);
+    lines.push(`| ${r.path} | ${r.viewport} | ${r.console.length} | ${r.font.length ? r.font.length + ' problem' + (r.font.length > 1 ? 's' : '') : 'ok'} | ${r.pageerror.length} | ${r.request.length} | ${r.overflow.length ? 'yes' : 'no'} | ${r.hidden.length} | ${axe} | ${r.motion?.gsap && r.motion?.scrollTrigger ? 'yes' : 'no'} |`);
   }
   lines.push('', `Reduced motion: ${rm.hidden} animated elements left hidden on the home page.`, '');
   const detail = results.filter((r) => problems(r).length || r.axe.length);
@@ -198,7 +203,7 @@ function markdown(results, rm) {
     lines.push('<details><summary>Details</summary>', '');
     for (const r of detail) {
       lines.push(`**${r.path} (${r.viewport})**`);
-      for (const k of ['console', 'pageerror', 'request', 'overflow', 'hidden']) for (const x of r[k]) lines.push(`- ${k}: ${x.replace(/\|/g, '/')}`);
+      for (const k of ['console', 'font', 'pageerror', 'request', 'overflow', 'hidden']) for (const x of r[k]) lines.push(`- ${k}: ${x.replace(/\|/g, '/')}`);
       for (const v of r.axe) lines.push(`- axe ${v.id} (${v.impact}): ${v.help}. ${v.targets.join(', ')}`);
       lines.push('');
     }
