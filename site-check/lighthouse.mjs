@@ -45,6 +45,13 @@ for (const path of pages) {
         if (it.items?.[0]?.node) notes.push(`LCP element: ${it.items[0].node.snippet || it.items[0].node.selector}`);
         else if (it.items && it.headings) for (const ph of it.items) if (ph.phase) notes.push(`LCP ${ph.phase}: ${Math.round(ph.timing)} ms`);
       }
+      if (!notes.length) {
+        const findNode = (o) => { if (!o || typeof o !== 'object') return null; if (o.type === 'node' && (o.snippet || o.selector)) return o; for (const v of Object.values(o)) { const f = findNode(v); if (f) return f; } return null; };
+        const n = findNode(j.audits['lcp-breakdown-insight']?.details) || findNode(j.audits['largest-contentful-paint-element']?.details);
+        if (n) notes.push(`LCP element: ${String(n.snippet || n.selector).slice(0, 220)}`);
+        const sub = (j.audits['lcp-breakdown-insight']?.details?.items || []).find((x) => Array.isArray(x.items) && x.items[0]?.subpart);
+        if (sub) for (const r of sub.items) notes.push(`LCP ${r.label || r.subpart}: ${Math.round(r.duration)} ms`);
+      }
       for (const it of (j.audits['bootup-time']?.details?.items || []).slice(0, 5)) notes.push(`script ${it.url.replace(/^https?:\/\/[^/]+/, '')}: ${Math.round(it.total)} ms total, ${Math.round(it.scripting)} ms running`);
       for (const it of (j.audits['mainthread-work-breakdown']?.details?.items || []).slice(0, 4)) notes.push(`main thread ${it.groupLabel}: ${Math.round(it.duration)} ms`);
       for (const it of (j.audits['long-tasks']?.details?.items || []).slice(0, 5)) notes.push(`long task ${Math.round(it.duration)} ms at ${Math.round(it.startTime)} ms from ${String(it.url).replace(/^https?:\/\/[^/]+/, '')}`);
