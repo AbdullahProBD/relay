@@ -21,6 +21,8 @@ const SITE_DIR = process.env.SITE_DIR || 'dist';
 const OUT_DIR = process.env.OUT_DIR || 'site-check-results';
 const MENU_BUTTON = process.env.MENU_BUTTON || '';
 const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
+const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | none
+const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
 
 const viewports = {
@@ -66,7 +68,12 @@ async function checkPage(browser, base, path, vpName) {
   const ctx = await browser.newContext({ ...viewports[vpName] });
   const page = await ctx.newPage();
   const found = { path, viewport: vpName, console: [], pageerror: [], request: [], overflow: [], hidden: [], axe: [], motion: null, shots: [] };
-  page.on('console', (m) => { if (m.type() === 'error') found.console.push(m.text().slice(0, 300)); });
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    // the not-found probe answers 404 on purpose; Chromium logs that as an error
+    if (path === '/this-page-does-not-exist' && /status of 404/.test(m.text()) && (m.location()?.url || '') === base + path) return;
+    found.console.push(m.text().slice(0, 300));
+  });
   page.on('pageerror', (e) => found.pageerror.push(String(e.message || e).slice(0, 300)));
   page.on('requestfailed', (r) => found.request.push(`${r.failure()?.errorText || 'failed'} ${r.url().replace(base, '')}`));
   page.on('response', (r) => {
@@ -80,6 +87,7 @@ async function checkPage(browser, base, path, vpName) {
   await page.waitForTimeout(1800); // first-screen entrance motion
   const name = `${slug(path)}-${vpName}`;
   await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-first-screen.png`) });
+  if (LOG_SHOTS !== 'none') logged.push({ name: `${name}-first-screen`, data: await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css' }) });
   found.shots.push(`screens/${name}-first-screen.png`);
 
   found.motion = await page.evaluate(() => ({
@@ -124,6 +132,7 @@ async function checkPage(browser, base, path, vpName) {
   await page.evaluate(() => scrollTo(0, 0));
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-full.png`), fullPage: true });
+  if (LOG_SHOTS === 'all') logged.push({ name: `${name}-full`, data: await page.screenshot({ type: 'jpeg', quality: 45, scale: 'css', fullPage: true }) });
   found.shots.push(`screens/${name}-full.png`);
 
   try {
@@ -138,6 +147,7 @@ async function checkPage(browser, base, path, vpName) {
       await btn.click();
       await page.waitForTimeout(700);
       await page.screenshot({ path: join(OUT_DIR, 'screens', `home-mobile-menu-open.png`) });
+      if (LOG_SHOTS !== 'none') logged.push({ name: 'home-mobile-menu-open', data: await page.screenshot({ type: 'jpeg', quality: 60, scale: 'css' }) });
       found.shots.push('screens/home-mobile-menu-open.png');
       found.menu = await page.evaluate((s) => ({ expanded: document.querySelector(s)?.getAttribute('aria-expanded') }), MENU_BUTTON);
     } else found.menu = { error: `no element matches ${MENU_BUTTON}` };
@@ -219,5 +229,17 @@ const md = markdown(results, rm);
 await writeFile(join(OUT_DIR, 'report.json'), JSON.stringify({ pages, results, reducedMotion: rm }, null, 2));
 await writeFile(join(OUT_DIR, 'summary.md'), md);
 console.log('\n' + md);
+// Screenshots also go to the job log as base64 JPEG between marker lines, so
+// tools that can read logs but not artifacts can still see them.
+if (logged.length) {
+  console.log('\n::group::Screenshots (base64 JPEG)');
+  for (const { name, data } of logged) {
+    console.log(`=====SITE-CHECK-SHOT ${name}.jpg=====`);
+    const b64 = data.toString('base64');
+    for (let i = 0; i < b64.length; i += 8000) console.log(b64.slice(i, i + 8000));
+    console.log('=====SITE-CHECK-END=====');
+  }
+  console.log('::endgroup::');
+}
 const failed = results.some((r) => problems(r).length) || rm.hidden > 0;
 process.exit(failed ? 1 : 0);
