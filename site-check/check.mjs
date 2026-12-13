@@ -247,4 +247,4 @@ if (logged.length) {
   console.log('::endgroup::');
 }
 const failed = results.some((r) => problems(r).length) || rm.hidden > 0;
-process.exit(failed ? 1 : 0);
+process.exitCode = failed ? 1 : 0; // not process.exit(): it would cut off log output still being written
