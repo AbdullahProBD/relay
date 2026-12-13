@@ -28,6 +28,9 @@ const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | 
 const TOUR_PAGES = (process.env.TOUR_PAGES || '').split(',').map((s) => s.trim()).filter(Boolean);
 // path|section|play button|range input, comma-separated: press play, log frames at start, middle and end,
 // and how evenly the range moves from one animation frame to the next
+// path|step ; step ; ... specs, joined with ~~. Steps: fill:selector=value, click:selector, key:Name,
+// wait:ms, scroll:selector, shot:name, state:selector (logs aria-expanded, aria-activedescendant, value).
+const INTERACT = (process.env.INTERACT || '').split('~~').map((s) => s.trim()).filter((s) => s.includes('|'));
 const PLAY_FRAMES = (process.env.PLAY_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.split('|').length >= 3);
 const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.includes('|'));
 const logged = [];
@@ -208,6 +211,39 @@ async function motionFrames(browser, base) {
   }
 }
 
+// Drives a page the way a visitor would (fill, click, keys) and logs a picture of the screen
+// at each shot step, so open menus, dropdowns and form steps can be checked by eye.
+async function interact(browser, base) {
+  for (const spec of INTERACT) {
+    const [path, script] = spec.split('|');
+    const steps = script.split(';').map((s) => s.trim()).filter(Boolean);
+    for (const vp of Object.keys(viewports)) {
+      const ctx = await browser.newContext({ ...viewports[vp] });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => console.log(`interact page error ${path} ${vp}: ${String(e.message || e).slice(0, 200)}`));
+      try {
+        await page.goto(base + path, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts && document.fonts.ready);
+        await page.waitForTimeout(1500);
+        let n = 0;
+        for (const step of steps) {
+          const i = step.indexOf(':'), op = step.slice(0, i), arg = step.slice(i + 1);
+          if (op === 'fill') { const j = arg.indexOf('='); await page.locator(arg.slice(0, j)).first().fill(arg.slice(j + 1)); }
+          else if (op === 'click') await page.locator(arg).first().click();
+          else if (op === 'key') await page.keyboard.press(arg);
+          else if (op === 'wait') await page.waitForTimeout(+arg);
+          else if (op === 'scroll') { await page.evaluate((s) => { const el = document.querySelector(s); el && el.scrollIntoView({ block: 'center', behavior: 'instant' }); }, arg); await page.waitForTimeout(900); }
+          else if (op === 'state') console.log(`interact state ${path} ${vp} ${arg}: ` + await page.evaluate((s) => { const el = document.querySelector(s); if (!el) return 'missing'; const a = document.activeElement; return JSON.stringify({ expanded: el.getAttribute('aria-expanded'), activedescendant: el.getAttribute('aria-activedescendant'), value: el.value, text: (el.textContent || '').trim().slice(0, 80), focus: a ? (a.id || a.className || a.tagName) : null }); }, arg));
+          else if (op === 'shot') logged.push({ name: `interact-${slug(path)}-${vp}-${String(++n).padStart(2, '0')}-${arg.replace(/[^a-z0-9]+/gi, '')}`, data: await page.screenshot({ type: 'jpeg', quality: 72, scale: 'css' }) });
+        }
+      } catch (e) {
+        console.log(`interact failed for ${path} ${vp}: ${String(e.message || e).slice(0, 240)}`);
+      }
+      await ctx.close();
+    }
+  }
+}
+
 async function playFrames(browser, base) {
   for (const spec of PLAY_FRAMES) {
     const [path, sel, btn, rangeSel] = spec.split('|');
@@ -349,6 +385,7 @@ for (const path of pages) {
 const rm = await reducedMotionCheck(browser, base);
 if (MOTION_FRAMES.length) await motionFrames(browser, base);
 if (PLAY_FRAMES.length) await playFrames(browser, base);
+if (INTERACT.length) await interact(browser, base);
 if (TOUR_PAGES.length) await tour(browser, base);
 await browser.close();
 server?.close();

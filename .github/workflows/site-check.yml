@@ -40,6 +40,10 @@ on:
         description: Elements that animate in on scroll and must end up visible
         type: string
         default: '[data-reveal]'
+      interact:
+        description: 'path|step ; step specs joined with ~~ (steps fill:sel=value, click:sel, key:Name, wait:ms, scroll:sel, shot:name, state:sel); logs a screenshot at each shot'
+        type: string
+        default: ''
       play-frames:
         description: Comma-separated path|section|play button|range pairs; presses play and logs start, middle and end frames plus frame-to-frame smoothness
         type: string
@@ -118,6 +122,7 @@ jobs:
           REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
           MOTION_FRAMES: ${{ inputs.motion-frames }}
           PLAY_FRAMES: ${{ inputs.play-frames }}
+          INTERACT: ${{ inputs.interact }}
           TOUR_PAGES: ${{ inputs.tour-pages }}
           LIVE_URL: ${{ inputs.live-url }}
         run: node check.mjs
