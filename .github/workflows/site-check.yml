@@ -44,6 +44,10 @@ on:
         description: Comma-separated path|selector pairs; logs three frames of each section's scroll animation
         type: string
         default: ''
+      tour-pages:
+        description: Comma-separated paths to walk down one screen at a time, logging a picture of each screen
+        type: string
+        default: ''
       lighthouse-pages:
         description: Comma-separated paths for Lighthouse (empty skips Lighthouse)
         type: string
@@ -109,6 +113,7 @@ jobs:
           MENU_BUTTON: ${{ inputs.menu-button }}
           REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
           MOTION_FRAMES: ${{ inputs.motion-frames }}
+          TOUR_PAGES: ${{ inputs.tour-pages }}
           LIVE_URL: ${{ inputs.live-url }}
         run: node check.mjs
 

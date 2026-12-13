@@ -25,6 +25,7 @@ const MENU_BUTTON = process.env.MENU_BUTTON || '';
 const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
 const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | none
 // path|selector pairs, comma-separated: frames of a section's scroll animation, to check motion by eye
+const TOUR_PAGES = (process.env.TOUR_PAGES || '').split(',').map((s) => s.trim()).filter(Boolean);
 const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.includes('|'));
 const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
@@ -204,6 +205,36 @@ async function motionFrames(browser, base) {
   }
 }
 
+// A walk down each page as a visitor would: scroll one screen at a time, let the motion settle,
+// and log a picture of every screen, so each section can be checked as it really looks.
+async function tour(browser, base) {
+  for (const path of TOUR_PAGES) {
+    for (const vp of Object.keys(viewports)) {
+      const ctx = await browser.newContext({ ...viewports[vp] });
+      const page = await ctx.newPage();
+      try {
+        await page.goto(base + path, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts && document.fonts.ready);
+        await page.waitForTimeout(1500);
+        const h = viewports[vp].viewport.height;
+        const step = Math.round(h * 0.8);
+        let y = 0, n = 0;
+        for (;;) {
+          logged.push({ name: `tour-${slug(path)}-${vp}-${String(n).padStart(2, '0')}`, data: await page.screenshot({ type: 'jpeg', quality: 50, scale: 'css' }) });
+          const total = await page.evaluate(() => document.documentElement.scrollHeight);
+          if (y + h >= total - 2 || n >= 40) break;
+          y = Math.min(y + step, total - h); n++;
+          await page.evaluate((t) => window.scrollTo({ top: t, behavior: 'instant' }), y);
+          await page.waitForTimeout(1400);
+        }
+      } catch (e) {
+        console.log(`tour failed for ${path} ${vp}: ${String(e.message || e).slice(0, 200)}`);
+      }
+      await ctx.close();
+    }
+  }
+}
+
 async function reducedMotionCheck(browser, base) {
   const ctx = await browser.newContext({ ...viewports.desktop, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
@@ -274,6 +305,7 @@ for (const path of pages) {
 }
 const rm = await reducedMotionCheck(browser, base);
 if (MOTION_FRAMES.length) await motionFrames(browser, base);
+if (TOUR_PAGES.length) await tour(browser, base);
 await browser.close();
 server?.close();
 
