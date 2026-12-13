@@ -30,7 +30,20 @@ for (const path of pages) {
       const j = JSON.parse(await readFile(join(OUT, `${name}.report.json`), 'utf8'));
       const s = (k) => Math.round((j.categories[k]?.score ?? 0) * 100);
       const a = (k) => j.audits[k]?.displayValue || '';
-      rows.push({ path, form, performance: s('performance'), accessibility: s('accessibility'), bestPractices: s('best-practices'),
+      const notes = [];
+      const lcpEl = j.audits['largest-contentful-paint-element']?.details?.items || [];
+      for (const it of lcpEl) {
+        if (it.items?.[0]?.node) notes.push(`LCP element: ${it.items[0].node.snippet || it.items[0].node.selector}`);
+        else if (it.items && it.headings) for (const ph of it.items) if (ph.phase) notes.push(`LCP ${ph.phase}: ${Math.round(ph.timing)} ms`);
+      }
+      for (const it of (j.audits['bootup-time']?.details?.items || []).slice(0, 5)) notes.push(`script ${it.url.replace(/^https?:\/\/[^/]+/, '')}: ${Math.round(it.total)} ms total, ${Math.round(it.scripting)} ms running`);
+      for (const it of (j.audits['mainthread-work-breakdown']?.details?.items || []).slice(0, 4)) notes.push(`main thread ${it.groupLabel}: ${Math.round(it.duration)} ms`);
+      for (const it of (j.audits['long-tasks']?.details?.items || []).slice(0, 5)) notes.push(`long task ${Math.round(it.duration)} ms at ${Math.round(it.startTime)} ms from ${String(it.url).replace(/^https?:\/\/[^/]+/, '')}`);
+      for (const k of ['render-blocking-resources', 'render-blocking-insight', 'lcp-discovery-insight', 'image-delivery-insight', 'uses-responsive-images', 'unused-javascript', 'font-display-insight'])
+        if (j.audits[k] && j.audits[k].score !== null && j.audits[k].score < 0.9) notes.push(`${k}: ${j.audits[k].displayValue || j.audits[k].title}`);
+      for (const it of (j.audits['network-requests']?.details?.items || []).sort((a, b) => b.transferSize - a.transferSize).slice(0, 6)) notes.push(`request ${it.url.replace(/^https?:\/\/[^/]+/, '')}: ${Math.round(it.transferSize / 1024)} KB, ends ${Math.round(it.networkEndTime)} ms`);
+      console.log(`--- ${name}\n` + notes.join('\n'));
+      rows.push({ path, form, notes, performance: s('performance'), accessibility: s('accessibility'), bestPractices: s('best-practices'),
         seo: s('seo'), lcp: a('largest-contentful-paint'), cls: a('cumulative-layout-shift'), tbt: a('total-blocking-time') });
     } catch (e) {
       rows.push({ path, form, error: String(e.stderr || e.message).slice(0, 300) });
