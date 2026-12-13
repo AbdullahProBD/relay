@@ -1,8 +1,10 @@
 // Tiny static server for a built site, with clean URLs like Vercel's
 // (/about serves about.html, unknown paths serve 404.html with status 404).
+// Text files are gzipped when the browser asks, as Vercel and other hosts do.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -23,8 +25,14 @@ export function serve(dir, port = 0) {
     const tries = path.endsWith('/') ? [join(safe, 'index.html')] : [safe, safe + '.html', join(safe, 'index.html')];
     for (const f of tries) {
       if (await isFile(f)) {
-        res.writeHead(200, { 'content-type': types[extname(f).toLowerCase()] || 'application/octet-stream' });
-        res.end(await readFile(f));
+        const type = types[extname(f).toLowerCase()] || 'application/octet-stream';
+        let body = await readFile(f);
+        const head = { 'content-type': type };
+        if (/^(text\/|application\/(json|xml|manifest)|image\/svg)/.test(type) && /gzip/.test(req.headers['accept-encoding'] || '')) {
+          body = gzipSync(body); head['content-encoding'] = 'gzip'; head.vary = 'Accept-Encoding';
+        }
+        res.writeHead(200, head);
+        res.end(body);
         return;
       }
     }
