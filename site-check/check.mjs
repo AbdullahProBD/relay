@@ -22,6 +22,8 @@ const OUT_DIR = process.env.OUT_DIR || 'site-check-results';
 const MENU_BUTTON = process.env.MENU_BUTTON || '';
 const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
 const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | none
+// path|selector pairs, comma-separated: frames of a section's scroll animation, to check motion by eye
+const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.includes('|'));
 const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
 
@@ -162,6 +164,38 @@ async function checkPage(browser, base, path, vpName) {
   return found;
 }
 
+// Frames of one section's scroll animation: as it enters (mid-animation), when it has settled,
+// and scrolled further up. A fresh page each time, so earlier scrolling has not revealed it already.
+async function motionFrames(browser, base) {
+  for (const pair of MOTION_FRAMES) {
+    const [path, sel] = pair.split('|');
+    for (const vp of Object.keys(viewports)) {
+      const ctx = await browser.newContext({ ...viewports[vp] });
+      const page = await ctx.newPage();
+      try {
+        await page.goto(base + path, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts && document.fonts.ready);
+        await page.waitForTimeout(1200);
+        const top = await page.evaluate((s) => { const el = document.querySelector(s); return el ? el.getBoundingClientRect().top + scrollY : null; }, sel);
+        if (top === null) { await ctx.close(); continue; }
+        const name = `motion-${slug(path)}-${sel.replace(/[^a-z0-9]+/gi, '')}-${vp}`;
+        // 'instant' because the site may set scroll-behavior: smooth on html
+        await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), Math.max(0, top - viewports[vp].viewport.height * 0.8));
+        await page.waitForTimeout(250);
+        logged.push({ name: `${name}-1-entering`, data: await page.screenshot({ type: 'jpeg', quality: 55, scale: 'css' }) });
+        await page.waitForTimeout(1300);
+        logged.push({ name: `${name}-2-settled`, data: await page.screenshot({ type: 'jpeg', quality: 55, scale: 'css' }) });
+        await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), Math.max(0, top - viewports[vp].viewport.height * 0.4));
+        await page.waitForTimeout(700);
+        logged.push({ name: `${name}-3-further`, data: await page.screenshot({ type: 'jpeg', quality: 55, scale: 'css' }) });
+      } catch (e) {
+        console.log(`motion frames failed for ${pair} ${vp}: ${String(e.message || e).slice(0, 200)}`);
+      }
+      await ctx.close();
+    }
+  }
+}
+
 async function reducedMotionCheck(browser, base) {
   const ctx = await browser.newContext({ ...viewports.desktop, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
@@ -228,6 +262,7 @@ for (const path of pages) {
   }
 }
 const rm = await reducedMotionCheck(browser, base);
+if (MOTION_FRAMES.length) await motionFrames(browser, base);
 await browser.close();
 server.close();
 

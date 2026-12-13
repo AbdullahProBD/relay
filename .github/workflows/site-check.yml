@@ -40,6 +40,10 @@ on:
         description: Elements that animate in on scroll and must end up visible
         type: string
         default: '[data-reveal]'
+      motion-frames:
+        description: Comma-separated path|selector pairs; logs three frames of each section's scroll animation
+        type: string
+        default: ''
       lighthouse-pages:
         description: Comma-separated paths for Lighthouse (empty skips Lighthouse)
         type: string
@@ -100,6 +104,7 @@ jobs:
           PAGES: ${{ inputs.pages }}
           MENU_BUTTON: ${{ inputs.menu-button }}
           REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
+          MOTION_FRAMES: ${{ inputs.motion-frames }}
         run: node check.mjs
 
       - name: Lighthouse
