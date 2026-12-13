@@ -1,0 +1,11 @@
+{
+  "name": "relay-site-check",
+  "private": true,
+  "type": "module",
+  "description": "Opens every page of a built static site in a real browser on desktop and mobile, takes screenshots and checks for errors, layout overflow and accessibility problems.",
+  "scripts": { "check": "node check.mjs" },
+  "dependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "playwright": "1.66.0"
+  }
+}
