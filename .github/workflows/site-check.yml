@@ -40,6 +40,10 @@ on:
         description: Elements that animate in on scroll and must end up visible
         type: string
         default: '[data-reveal]'
+      play-frames:
+        description: Comma-separated path|section|play button|range pairs; presses play and logs start, middle and end frames plus frame-to-frame smoothness
+        type: string
+        default: ''
       motion-frames:
         description: Comma-separated path|selector pairs; logs three frames of each section's scroll animation
         type: string
@@ -113,6 +117,7 @@ jobs:
           MENU_BUTTON: ${{ inputs.menu-button }}
           REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
           MOTION_FRAMES: ${{ inputs.motion-frames }}
+          PLAY_FRAMES: ${{ inputs.play-frames }}
           TOUR_PAGES: ${{ inputs.tour-pages }}
           LIVE_URL: ${{ inputs.live-url }}
         run: node check.mjs

@@ -26,6 +26,9 @@ const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
 const LOG_SHOTS = process.env.LOG_SCREENSHOTS || 'all'; // all | first-screen | none
 // path|selector pairs, comma-separated: frames of a section's scroll animation, to check motion by eye
 const TOUR_PAGES = (process.env.TOUR_PAGES || '').split(',').map((s) => s.trim()).filter(Boolean);
+// path|section|play button|range input, comma-separated: press play, log frames at start, middle and end,
+// and how evenly the range moves from one animation frame to the next
+const PLAY_FRAMES = (process.env.PLAY_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.split('|').length >= 3);
 const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.includes('|'));
 const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
@@ -205,6 +208,46 @@ async function motionFrames(browser, base) {
   }
 }
 
+async function playFrames(browser, base) {
+  for (const spec of PLAY_FRAMES) {
+    const [path, sel, btn, rangeSel] = spec.split('|');
+    for (const vp of Object.keys(viewports)) {
+      const ctx = await browser.newContext({ ...viewports[vp] });
+      const page = await ctx.newPage();
+      const name = `play-${slug(path)}-${sel.replace(/[^a-z0-9]+/gi, '')}-${vp}`;
+      try {
+        await page.goto(base + path, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts && document.fonts.ready);
+        await page.waitForTimeout(1200);
+        await page.evaluate((s) => { const el = document.querySelector(s); el && el.scrollIntoView({ block: 'center', behavior: 'instant' }); }, sel);
+        await page.waitForTimeout(13000);   // let any autoplay run to its end
+        const section = page.locator(sel).first();
+        logged.push({ name: `${name}-0-after-autoplay`, data: await section.screenshot({ type: 'jpeg', quality: 70, scale: 'css' }) });
+        await page.locator(btn).first().click();
+        // sample the range value on every animation frame for two seconds
+        const rec = page.evaluate(([r]) => new Promise((done) => {
+          const el = document.querySelector(r), out = [], t0 = performance.now();
+          (function f(now) { out.push([Math.round(now - t0), el ? +el.value : NaN]); if (now - t0 < 2000) requestAnimationFrame(f); else done(out); })(t0);
+        }), [rangeSel || 'input[type=range]']);
+        await page.waitForTimeout(150);
+        logged.push({ name: `${name}-1-start`, data: await section.screenshot({ type: 'jpeg', quality: 70, scale: 'css' }) });
+        const s = await rec;
+        const steps = s.slice(1).map((p, i) => +(p[1] - s[i][1]).toFixed(3)).filter((d) => !Number.isNaN(d));
+        const moving = steps.filter((d) => d > 0);
+        const gaps = s.slice(1).map((p, i) => p[0] - s[i][0]);
+        console.log(`play frames ${path} ${vp}: ${s.length} frames in 2 s, value ${s[0][1]} to ${s[s.length - 1][1]}, frames that moved ${moving.length}, frames that did not ${steps.length - moving.length}, step min ${Math.min(...moving)} max ${Math.max(...moving)}, longest frame ${Math.max(...gaps)} ms`);
+        await page.waitForTimeout(3000);
+        logged.push({ name: `${name}-2-middle`, data: await section.screenshot({ type: 'jpeg', quality: 70, scale: 'css' }) });
+        await page.waitForTimeout(7000);
+        logged.push({ name: `${name}-3-end`, data: await section.screenshot({ type: 'jpeg', quality: 70, scale: 'css' }) });
+      } catch (e) {
+        console.log(`play frames failed for ${spec} ${vp}: ${String(e.message || e).slice(0, 200)}`);
+      }
+      await ctx.close();
+    }
+  }
+}
+
 // A walk down each page as a visitor would: scroll one screen at a time, let the motion settle,
 // and log a picture of every screen, so each section can be checked as it really looks.
 async function tour(browser, base) {
@@ -305,6 +348,7 @@ for (const path of pages) {
 }
 const rm = await reducedMotionCheck(browser, base);
 if (MOTION_FRAMES.length) await motionFrames(browser, base);
+if (PLAY_FRAMES.length) await playFrames(browser, base);
 if (TOUR_PAGES.length) await tour(browser, base);
 await browser.close();
 server?.close();
