@@ -34,6 +34,7 @@ jobs:
       output-dir: dist
       menu-button: '[data-menu]'
       lighthouse-pages: /,/home-solar,/quote
+      lighthouse-runs: 3            # each page runs this many times; the table shows the median
 ```
 
 The scripts in `site-check/` also run on their own: `npm ci`, `npx playwright install chromium`, then `SITE_DIR=../path/to/dist node check.mjs`.

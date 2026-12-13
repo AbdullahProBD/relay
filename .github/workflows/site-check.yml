@@ -44,6 +44,10 @@ on:
         description: Comma-separated paths for Lighthouse (empty skips Lighthouse)
         type: string
         default: /
+      lighthouse-runs:
+        description: How many times Lighthouse runs each page; the table shows the median
+        type: number
+        default: 3
       node-version:
         description: Node.js version for the build and the checks
         type: string
@@ -106,6 +110,7 @@ jobs:
           SITE_DIR: ${{ github.workspace }}/${{ inputs.output-dir }}
           OUT_DIR: ${{ github.workspace }}/site-check-results
           LIGHTHOUSE_PAGES: ${{ inputs.lighthouse-pages }}
+          LIGHTHOUSE_RUNS: ${{ inputs.lighthouse-runs }}
         run: |
           npm install -g lighthouse@13.8.0 --no-audit --no-fund
           export CHROME_PATH="$(command -v google-chrome || command -v chromium || true)"

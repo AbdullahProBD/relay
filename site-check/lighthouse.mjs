@@ -2,6 +2,7 @@
 // writes scores to OUT_DIR/lighthouse. Needs the lighthouse CLI and Chrome on the machine.
 //   SITE_DIR, OUT_DIR as in check.mjs
 //   LIGHTHOUSE_PAGES  comma-separated paths (default: /)
+//   LIGHTHOUSE_RUNS   runs per page; the median run is reported (default: 3)
 //   CHROME_PATH       Chrome to use (Lighthouse finds one if unset)
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile, appendFile } from 'node:fs/promises';
@@ -14,13 +15,18 @@ const SITE_DIR = process.env.SITE_DIR || 'dist';
 const OUT = join(process.env.OUT_DIR || 'site-check-results', 'lighthouse');
 const pages = (process.env.LIGHTHOUSE_PAGES || '/').split(',').map((s) => s.trim()).filter(Boolean);
 const LH = process.env.LIGHTHOUSE_BIN || 'lighthouse';
+// Lighthouse speed scores swing from run to run on shared machines, so each page runs
+// several times and the table shows the median run, with every run's score beside it
+const RUNS = Math.max(1, parseInt(process.env.LIGHTHOUSE_RUNS || '3', 10));
 
 await mkdir(OUT, { recursive: true });
 const { server, port } = await serve(SITE_DIR);
 const rows = [];
 for (const path of pages) {
   for (const form of ['mobile', 'desktop']) {
-    const name = `${path === '/' ? 'home' : path.replace(/^\/|\/$/g, '').replace(/[^a-z0-9]+/gi, '-')}-${form}`;
+   const tries = [];
+   for (let n = 1; n <= RUNS; n++) {
+    const name = `${path === '/' ? 'home' : path.replace(/^\/|\/$/g, '').replace(/[^a-z0-9]+/gi, '-')}-${form}${RUNS > 1 ? '-run' + n : ''}`;
     const args = [`http://127.0.0.1:${port}${path}`, '--quiet', '--output=json', '--output=html',
       `--output-path=${join(OUT, name)}`, '--chrome-flags=--headless=new --no-sandbox',
       '--only-categories=performance,accessibility,best-practices,seo'];
@@ -43,19 +49,23 @@ for (const path of pages) {
         if (j.audits[k] && j.audits[k].score !== null && j.audits[k].score < 0.9) notes.push(`${k}: ${j.audits[k].displayValue || j.audits[k].title}`);
       for (const it of (j.audits['network-requests']?.details?.items || []).sort((a, b) => b.transferSize - a.transferSize).slice(0, 6)) notes.push(`request ${it.url.replace(/^https?:\/\/[^/]+/, '')}: ${Math.round(it.transferSize / 1024)} KB, ends ${Math.round(it.networkEndTime)} ms`);
       console.log(`--- ${name}\n` + notes.join('\n'));
-      rows.push({ path, form, notes, performance: s('performance'), accessibility: s('accessibility'), bestPractices: s('best-practices'),
+      tries.push({ path, form, notes, performance: s('performance'), accessibility: s('accessibility'), bestPractices: s('best-practices'),
         seo: s('seo'), lcp: a('largest-contentful-paint'), cls: a('cumulative-layout-shift'), tbt: a('total-blocking-time') });
     } catch (e) {
-      rows.push({ path, form, error: String(e.stderr || e.message).slice(0, 300) });
+      tries.push({ path, form, error: String(e.stderr || e.message).slice(0, 300) });
     }
-    console.log(JSON.stringify(rows.at(-1)));
+    console.log(JSON.stringify(tries.at(-1)));
+   }
+   const ok = tries.filter((t) => !t.error).sort((a, b) => a.performance - b.performance);
+   const pick = ok.length ? ok[Math.floor((ok.length - 1) / 2)] : tries[0];
+   rows.push({ ...pick, runs: tries.map((t) => t.error ? 'error' : t.performance).join(', ') });
   }
 }
 server.close();
 await writeFile(join(OUT, 'scores.json'), JSON.stringify(rows, null, 2));
-const md = ['', '### Lighthouse', '', '| Page | Form | Performance | Accessibility | Best practices | SEO | LCP | CLS | TBT |', '|---|---|---|---|---|---|---|---|---|',
-  ...rows.map((r) => r.error ? `| ${r.path} | ${r.form} | error: ${r.error.replace(/\|/g, '/').replace(/\n/g, ' ')} ||||||| `
-    : `| ${r.path} | ${r.form} | ${r.performance} | ${r.accessibility} | ${r.bestPractices} | ${r.seo} | ${r.lcp} | ${r.cls} | ${r.tbt} |`),
+const md = ['', '### Lighthouse', '', `| Page | Form | Performance${RUNS > 1 ? ' (median of ' + RUNS + ')' : ''} | Each run | Accessibility | Best practices | SEO | LCP | CLS | TBT |`, '|---|---|---|---|---|---|---|---|---|---|',
+  ...rows.map((r) => r.error ? `| ${r.path} | ${r.form} | error: ${r.error.replace(/\|/g, '/').replace(/\n/g, ' ')} |||||||| `
+    : `| ${r.path} | ${r.form} | ${r.performance} | ${r.runs} | ${r.accessibility} | ${r.bestPractices} | ${r.seo} | ${r.lcp} | ${r.cls} | ${r.tbt} |`),
   '', 'SEO scores are low on purpose when a site is set to noindex.', ''].join('\n');
 await appendFile(join(process.env.OUT_DIR || 'site-check-results', 'summary.md'), md);
 console.log(md);
