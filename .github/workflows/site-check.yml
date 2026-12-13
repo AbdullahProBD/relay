@@ -1,0 +1,150 @@
+# Reusable site check: builds a static site, opens every page in a real browser on
+# desktop and mobile, takes screenshots, checks for errors, sideways overflow,
+# content that stays hidden after scrolling and accessibility problems (axe-core),
+# then runs Lighthouse on a few pages. Results go to the run summary, a comment on
+# the pull request, and a "site-check-results" artifact with every screenshot.
+#
+# Call it from a site repository like this:
+#
+#   jobs:
+#     site-check:
+#       uses: AbdullahProBD/relay/.github/workflows/site-check.yml@main
+#       permissions:
+#         contents: read
+#         pull-requests: write
+#       with:
+#         build-command: node build.mjs
+#         output-dir: dist
+name: Site check
+
+on:
+  workflow_call:
+    inputs:
+      build-command:
+        description: Command that builds the site
+        type: string
+        default: npm ci && npm run build
+      output-dir:
+        description: Folder the build writes the site to
+        type: string
+        default: dist
+      pages:
+        description: Comma-separated paths to check (empty means every .html file)
+        type: string
+        default: ''
+      menu-button:
+        description: CSS selector of the mobile menu button, to capture the open menu
+        type: string
+        default: ''
+      reveal-selector:
+        description: Elements that animate in on scroll and must end up visible
+        type: string
+        default: '[data-reveal]'
+      lighthouse-pages:
+        description: Comma-separated paths for Lighthouse (empty skips Lighthouse)
+        type: string
+        default: /
+      node-version:
+        description: Node.js version for the build and the checks
+        type: string
+        default: '24'
+      relay-ref:
+        description: Branch or tag of the relay repository to take the check scripts from
+        type: string
+        default: main
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v5
+
+      - name: Check out the relay scripts
+        uses: actions/checkout@v5
+        with:
+          repository: AbdullahProBD/relay
+          ref: ${{ inputs.relay-ref }}
+          path: .relay
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Build the site
+        run: ${{ inputs.build-command }}
+
+      - name: Install the browser and check tools
+        working-directory: .relay/site-check
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Open every page on desktop and mobile
+        id: check
+        continue-on-error: true
+        working-directory: .relay/site-check
+        env:
+          SITE_DIR: ${{ github.workspace }}/${{ inputs.output-dir }}
+          OUT_DIR: ${{ github.workspace }}/site-check-results
+          PAGES: ${{ inputs.pages }}
+          MENU_BUTTON: ${{ inputs.menu-button }}
+          REVEAL_SELECTOR: ${{ inputs.reveal-selector }}
+        run: node check.mjs
+
+      - name: Lighthouse
+        if: ${{ always() && inputs.lighthouse-pages != '' }}
+        continue-on-error: true
+        working-directory: .relay/site-check
+        env:
+          SITE_DIR: ${{ github.workspace }}/${{ inputs.output-dir }}
+          OUT_DIR: ${{ github.workspace }}/site-check-results
+          LIGHTHOUSE_PAGES: ${{ inputs.lighthouse-pages }}
+        run: |
+          npm install -g lighthouse@13.8.0 --no-audit --no-fund
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium || true)"
+          node lighthouse.mjs
+
+      - name: Write the run summary
+        if: always()
+        run: |
+          if [ -f site-check-results/summary.md ]; then cat site-check-results/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload screenshots and reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: site-check-results
+          path: site-check-results
+          retention-days: 14
+
+      - name: Comment on the pull request
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const file = 'site-check-results/summary.md';
+            if (!fs.existsSync(file)) return;
+            const marker = '<!-- relay-site-check -->';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `${marker}\n${fs.readFileSync(file, 'utf8')}\n\n[Open the run and its screenshots](${runUrl})`.slice(0, 65000);
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const mine = comments.find((c) => c.body && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+      - name: Fail when the page check found problems
+        if: ${{ steps.check.outcome == 'failure' }}
+        run: |
+          echo "The page check found problems. See the run summary or the site-check-results artifact."
+          exit 1

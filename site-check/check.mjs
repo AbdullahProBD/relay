@@ -1,0 +1,223 @@
+// Opens every page of a built static site in Chromium on desktop and mobile.
+// For each page it saves a first-screen and a full-page screenshot, and records
+// console errors, script errors, failed requests, sideways overflow, content that
+// stayed hidden after scrolling, and accessibility problems found by axe-core.
+//
+// Settings come from environment variables:
+//   SITE_DIR      built site folder (default: dist)
+//   OUT_DIR       where results go (default: site-check-results)
+//   PAGES         comma-separated paths to check (default: every .html file in SITE_DIR)
+//   MENU_BUTTON   CSS selector of the mobile menu button; when set, the open menu is captured on mobile
+//   REVEAL_SELECTOR  elements that animate in on scroll (default: [data-reveal])
+//   FAIL_ON       comma list of problem kinds that fail the run
+//                 (default: console,pageerror,request,overflow,hidden,axe-serious)
+import { chromium } from 'playwright';
+import { AxeBuilder } from '@axe-core/playwright';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import { serve } from './serve.mjs';
+
+const SITE_DIR = process.env.SITE_DIR || 'dist';
+const OUT_DIR = process.env.OUT_DIR || 'site-check-results';
+const MENU_BUTTON = process.env.MENU_BUTTON || '';
+const REVEAL = process.env.REVEAL_SELECTOR || '[data-reveal]';
+const FAIL_ON = new Set((process.env.FAIL_ON || 'console,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
+
+const viewports = {
+  desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
+};
+
+async function htmlPages(dir) {
+  const out = [];
+  async function walk(d) {
+    for (const e of await readdir(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) await walk(p);
+      else if (e.name.endsWith('.html')) out.push(p);
+    }
+  }
+  await walk(dir);
+  return out.map((p) => {
+    const r = '/' + relative(dir, p).split(sep).join('/');
+    if (r === '/index.html') return '/';
+    if (r === '/404.html') return '/this-page-does-not-exist';
+    return r.replace(/\/index\.html$/, '/').replace(/\.html$/, '');
+  }).sort((a, b) => (a === '/' ? -1 : b === '/' ? 1 : a.localeCompare(b)));
+}
+
+const slug = (path) => (path === '/' ? 'home' : path.replace(/^\/|\/$/g, '').replace(/[^a-z0-9]+/gi, '-'));
+
+async function scrollThrough(page) {
+  await page.evaluate(async () => {
+    const step = Math.round(innerHeight * 0.6);
+    for (let y = 0; y < document.documentElement.scrollHeight; y += step) {
+      scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 140));
+    }
+    scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise((r) => setTimeout(r, 600));
+  });
+  await page.waitForTimeout(1600); // let the last reveals finish
+}
+
+async function checkPage(browser, base, path, vpName) {
+  const ctx = await browser.newContext({ ...viewports[vpName] });
+  const page = await ctx.newPage();
+  const found = { path, viewport: vpName, console: [], pageerror: [], request: [], overflow: [], hidden: [], axe: [], motion: null, shots: [] };
+  page.on('console', (m) => { if (m.type() === 'error') found.console.push(m.text().slice(0, 300)); });
+  page.on('pageerror', (e) => found.pageerror.push(String(e.message || e).slice(0, 300)));
+  page.on('requestfailed', (r) => found.request.push(`${r.failure()?.errorText || 'failed'} ${r.url().replace(base, '')}`));
+  page.on('response', (r) => {
+    const own = r.url().startsWith(base);
+    const expected404 = path === '/this-page-does-not-exist' && r.url() === base + path;
+    if (r.status() >= 400 && !expected404) found.request.push(`${r.status()} ${own ? r.url().replace(base, '') : r.url()}`);
+  });
+
+  await page.goto(base + path, { waitUntil: 'load' });
+  await page.evaluate(() => document.fonts && document.fonts.ready);
+  await page.waitForTimeout(1800); // first-screen entrance motion
+  const name = `${slug(path)}-${vpName}`;
+  await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-first-screen.png`) });
+  found.shots.push(`screens/${name}-first-screen.png`);
+
+  found.motion = await page.evaluate(() => ({
+    svm: window.SVM || null,
+    gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger,
+    motionOk: document.documentElement.classList.contains('motion-ok'),
+  }));
+
+  await scrollThrough(page);
+
+  found.overflow = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth <= vw + 1) return [];
+    const wide = [];
+    for (const el of document.querySelectorAll('body *')) {
+      const r = el.getBoundingClientRect();
+      if (r.width && (r.right > vw + 1 || r.left < -1)) {
+        const cs = getComputedStyle(el);
+        if (cs.position === 'fixed' || el.closest('[aria-hidden="true"]')) continue;
+        wide.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} (right edge ${Math.round(r.right)}px, page ${vw}px)`);
+        if (wide.length >= 8) break;
+      }
+    }
+    return [`page is ${document.documentElement.scrollWidth}px wide on a ${vw}px screen`, ...wide];
+  });
+
+  found.hidden = await page.evaluate((sel) => {
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const kids = [el, ...el.querySelectorAll('*')].slice(0, 30);
+      const invisible = kids.some((k) => {
+        const cs = getComputedStyle(k);
+        return parseFloat(cs.opacity) < 0.05 || cs.visibility === 'hidden';
+      });
+      if (invisible) out.push(`${el.tagName.toLowerCase()}[data-reveal=${el.getAttribute('data-reveal')}] "${(el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`);
+    }
+    return out.slice(0, 10);
+  }, REVEAL);
+
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(OUT_DIR, 'screens', `${name}-full.png`), fullPage: true });
+  found.shots.push(`screens/${name}-full.png`);
+
+  try {
+    const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    found.axe = res.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, count: v.nodes.length,
+      targets: v.nodes.slice(0, 3).map((n) => n.target.join(' ')) }));
+  } catch (e) { found.axe = [{ id: 'axe-error', impact: 'minor', help: String(e.message).slice(0, 200), count: 0, targets: [] }]; }
+
+  if (vpName === 'mobile' && MENU_BUTTON && path === '/') {
+    const btn = page.locator(MENU_BUTTON).first();
+    if (await btn.count()) {
+      await btn.click();
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: join(OUT_DIR, 'screens', `home-mobile-menu-open.png`) });
+      found.shots.push('screens/home-mobile-menu-open.png');
+      found.menu = await page.evaluate((s) => ({ expanded: document.querySelector(s)?.getAttribute('aria-expanded') }), MENU_BUTTON);
+    } else found.menu = { error: `no element matches ${MENU_BUTTON}` };
+  }
+
+  await ctx.close();
+  return found;
+}
+
+async function reducedMotionCheck(browser, base) {
+  const ctx = await browser.newContext({ ...viewports.desktop, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  await page.goto(base + '/', { waitUntil: 'load' });
+  await page.waitForTimeout(800);
+  const hidden = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width && r.height && parseFloat(getComputedStyle(el).opacity) < 0.05;
+  }).length, REVEAL);
+  await page.screenshot({ path: join(OUT_DIR, 'screens', 'home-desktop-reduced-motion.png') });
+  await ctx.close();
+  return { hidden, shot: 'screens/home-desktop-reduced-motion.png' };
+}
+
+function problems(r) {
+  const p = [];
+  if (FAIL_ON.has('console') && r.console.length) p.push('console');
+  if (FAIL_ON.has('pageerror') && r.pageerror.length) p.push('pageerror');
+  if (FAIL_ON.has('request') && r.request.length) p.push('request');
+  if (FAIL_ON.has('overflow') && r.overflow.length) p.push('overflow');
+  if (FAIL_ON.has('hidden') && r.hidden.length) p.push('hidden');
+  if (FAIL_ON.has('axe-serious') && r.axe.some((v) => v.impact === 'serious' || v.impact === 'critical')) p.push('axe');
+  return p;
+}
+
+function markdown(results, rm) {
+  const lines = ['## Site check', ''];
+  const bad = results.filter((r) => problems(r).length);
+  lines.push(bad.length ? `**${bad.length} of ${results.length} page views have problems.**` : `**All ${results.length} page views passed.**`, '');
+  lines.push('| Page | View | Console | Script errors | Failed requests | Overflow | Stayed hidden | Accessibility | GSAP |');
+  lines.push('|---|---|---|---|---|---|---|---|---|');
+  for (const r of results) {
+    const axe = r.axe.length ? r.axe.map((v) => `${v.id} (${v.impact}, ${v.count})`).join('<br>') : '0';
+    lines.push(`| ${r.path} | ${r.viewport} | ${r.console.length} | ${r.pageerror.length} | ${r.request.length} | ${r.overflow.length ? 'yes' : 'no'} | ${r.hidden.length} | ${axe} | ${r.motion?.gsap && r.motion?.scrollTrigger ? 'yes' : 'no'} |`);
+  }
+  lines.push('', `Reduced motion: ${rm.hidden} animated elements left hidden on the home page.`, '');
+  const detail = results.filter((r) => problems(r).length || r.axe.length);
+  if (detail.length) {
+    lines.push('<details><summary>Details</summary>', '');
+    for (const r of detail) {
+      lines.push(`**${r.path} (${r.viewport})**`);
+      for (const k of ['console', 'pageerror', 'request', 'overflow', 'hidden']) for (const x of r[k]) lines.push(`- ${k}: ${x.replace(/\|/g, '/')}`);
+      for (const v of r.axe) lines.push(`- axe ${v.id} (${v.impact}): ${v.help}. ${v.targets.join(', ')}`);
+      lines.push('');
+    }
+    lines.push('</details>', '');
+  }
+  lines.push('Screenshots and the full report are in the run\'s `site-check-results` artifact.');
+  return lines.join('\n');
+}
+
+await mkdir(join(OUT_DIR, 'screens'), { recursive: true });
+const { server, port } = await serve(SITE_DIR);
+const base = `http://127.0.0.1:${port}`;
+const pages = process.env.PAGES ? process.env.PAGES.split(',').map((s) => s.trim()).filter(Boolean) : await htmlPages(SITE_DIR);
+const browser = await chromium.launch();
+const results = [];
+for (const path of pages) {
+  for (const vp of Object.keys(viewports)) {
+    const r = await checkPage(browser, base, path, vp);
+    results.push(r);
+    console.log(`${problems(r).length ? 'PROBLEM' : 'ok     '} ${path} ${vp} ${problems(r).join(' ')}`);
+  }
+}
+const rm = await reducedMotionCheck(browser, base);
+await browser.close();
+server.close();
+
+const md = markdown(results, rm);
+await writeFile(join(OUT_DIR, 'report.json'), JSON.stringify({ pages, results, reducedMotion: rm }, null, 2));
+await writeFile(join(OUT_DIR, 'summary.md'), md);
+console.log('\n' + md);
+const failed = results.some((r) => problems(r).length) || rm.hidden > 0;
+process.exit(failed ? 1 : 0);
