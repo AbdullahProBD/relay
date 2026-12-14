@@ -215,9 +215,11 @@ async function motionFrames(browser, base) {
 // at each shot step, so open menus, dropdowns and form steps can be checked by eye.
 async function interact(browser, base) {
   for (const spec of INTERACT) {
-    const [path, script] = spec.split('|');
+    const [target, script] = spec.split('|');
+    const [path, only] = target.split('@'); // '/page@mobile|…' runs the steps on one viewport only
     const steps = script.split(';').map((s) => s.trim()).filter(Boolean);
     for (const vp of Object.keys(viewports)) {
+      if (only && vp !== only) continue;
       const ctx = await browser.newContext({ ...viewports[vp] });
       const page = await ctx.newPage();
       page.on('pageerror', (e) => console.log(`interact page error ${path} ${vp}: ${String(e.message || e).slice(0, 200)}`));
