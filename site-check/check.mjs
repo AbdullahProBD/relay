@@ -37,7 +37,9 @@ const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
 
 // extra screen sizes for interact steps only, picked with '/page@wide|…'
-const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } };
+const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 },
+  laptop: { viewport: { width: 1024, height: 768 }, deviceScaleFactor: 1 },
+  tablet: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
