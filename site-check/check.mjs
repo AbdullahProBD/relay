@@ -29,7 +29,7 @@ const TOUR_PAGES = (process.env.TOUR_PAGES || '').split(',').map((s) => s.trim()
 // path|section|play button|range input, comma-separated: press play, log frames at start, middle and end,
 // and how evenly the range moves from one animation frame to the next
 // path|step ; step ; ... specs, joined with ~~. Steps: fill:selector=value, click:selector, key:Name,
-// wait:ms, scroll:selector, shot:name, state:selector (logs aria-expanded, aria-activedescendant, value).
+// wait:ms, scroll:selector, at:selector, by:N or Nvh, shot:name, state:selector (logs aria-expanded, aria-activedescendant, value).
 const INTERACT = (process.env.INTERACT || '').split('~~').map((s) => s.trim()).filter((s) => s.includes('|'));
 const PLAY_FRAMES = (process.env.PLAY_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.split('|').length >= 3);
 const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.trim()).filter((s) => s.includes('|'));
@@ -238,6 +238,9 @@ async function interact(browser, base) {
           else if (op === 'key') await page.keyboard.press(arg);
           else if (op === 'wait') await page.waitForTimeout(+arg);
           else if (op === 'scroll') { await page.evaluate((s) => { const el = document.querySelector(s); el && el.scrollIntoView({ block: 'center', behavior: 'instant' }); }, arg); await page.waitForTimeout(900); }
+          // at:selector puts the element's top at the top of the screen; by:N or by:Nvh scrolls down that far (both instant)
+          else if (op === 'at') { await page.evaluate((s) => { const el = document.querySelector(s); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + scrollY, behavior: 'instant' }); }, arg); await page.waitForTimeout(700); }
+          else if (op === 'by') { await page.evaluate((a) => { const px = a.endsWith('vh') ? parseFloat(a) / 100 * innerHeight : +a; window.scrollBy({ top: px, behavior: 'instant' }); }, arg); await page.waitForTimeout(500); }
           else if (op === 'state') console.log(`interact state ${path} ${vp} ${arg}: ` + await page.evaluate((s) => { const el = document.querySelector(s); if (!el) return 'missing'; const a = document.activeElement; return JSON.stringify({ expanded: el.getAttribute('aria-expanded'), activedescendant: el.getAttribute('aria-activedescendant'), value: el.value, text: (el.textContent || '').trim().slice(0, 80), focus: a ? (a.id || a.className || a.tagName) : null }); }, arg));
           else if (op === 'overflow') console.log(`interact overflow ${path} ${vp} ${arg}: ` + await page.evaluate(() => { const w = window.innerWidth, out = []; document.querySelectorAll('body *').forEach((el) => { const r = el.getBoundingClientRect(); if (r.width && r.right > w + 1 && out.length < 8) out.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '')) + ' ' + Math.round(r.left) + '-' + Math.round(r.right)); }); return JSON.stringify({ innerWidth: w, scrollWidth: document.documentElement.scrollWidth, scale: window.visualViewport && window.visualViewport.scale, scrollX: window.scrollX, wide: out }); }));
           else if (op === 'shot') logged.push({ name: `interact-${slug(path)}-${vp}-${String(++n).padStart(2, '0')}-${arg.replace(/[^a-z0-9]+/gi, '')}`, data: await page.screenshot({ type: 'jpeg', quality: 72, scale: 'css' }) });
