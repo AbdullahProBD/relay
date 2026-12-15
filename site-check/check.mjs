@@ -237,6 +237,7 @@ async function interact(browser, base) {
           const i = step.indexOf(':'), op = step.slice(0, i), arg = step.slice(i + 1);
           if (op === 'fill') { const j = arg.indexOf('='); await page.locator(arg.slice(0, j)).first().fill(arg.slice(j + 1)); }
           else if (op === 'click') await page.locator(arg).first().click();
+          else if (op === 'hover') await page.locator(arg).first().hover();
           else if (op === 'key') await page.keyboard.press(arg);
           else if (op === 'wait') await page.waitForTimeout(+arg);
           else if (op === 'scroll') { await page.evaluate((s) => { const el = document.querySelector(s); el && el.scrollIntoView({ block: 'center', behavior: 'instant' }); }, arg); await page.waitForTimeout(900); }
