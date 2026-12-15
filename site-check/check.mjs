@@ -92,7 +92,12 @@ async function checkPage(browser, base, path, vpName) {
     found.console.push(m.text().slice(0, 300));
   });
   page.on('pageerror', (e) => found.pageerror.push(String(e.message || e).slice(0, 300)));
-  page.on('requestfailed', (r) => found.request.push(`${r.failure()?.errorText || 'failed'} ${r.url().replace(base, '')}`));
+  page.on('requestfailed', (r) => {
+    const why = r.failure()?.errorText || 'failed';
+    // A third-party frame that the browser cancels (for example a map embed when the page closes) is not a site fault.
+    if (why === 'net::ERR_ABORTED' && !r.url().startsWith(base) && r.frame() !== page.mainFrame()) return;
+    found.request.push(`${why} ${r.url().replace(base, '')}`);
+  });
   page.on('response', (r) => {
     const own = r.url().startsWith(base);
     const expected404 = path === '/this-page-does-not-exist' && r.url() === base + path;
