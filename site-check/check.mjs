@@ -36,6 +36,8 @@ const MOTION_FRAMES = (process.env.MOTION_FRAMES || '').split(',').map((s) => s.
 const logged = [];
 const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,overflow,hidden,axe-serious').split(',').map((s) => s.trim()).filter(Boolean));
 
+// extra screen sizes for interact steps only, picked with '/page@wide|…'
+const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } };
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
@@ -218,9 +220,10 @@ async function interact(browser, base) {
     const [target, script] = spec.split('|');
     const [path, only] = target.split('@'); // '/page@mobile|…' runs the steps on one viewport only
     const steps = script.split(';').map((s) => s.trim()).filter(Boolean);
-    for (const vp of Object.keys(viewports)) {
-      if (only && vp !== only) continue;
-      const ctx = await browser.newContext({ ...viewports[vp] });
+    for (const vp of only ? [only] : Object.keys(viewports)) {
+      const size = viewports[vp] || interactOnly[vp];
+      if (!size) { console.log(`interact: unknown viewport ${vp}`); continue; }
+      const ctx = await browser.newContext({ ...size });
       const page = await ctx.newPage();
       page.on('pageerror', (e) => console.log(`interact page error ${path} ${vp}: ${String(e.message || e).slice(0, 200)}`));
       try {
