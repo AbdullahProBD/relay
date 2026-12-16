@@ -47,7 +47,8 @@ const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceSc
   phone395: { viewport: { width: 395, height: 845 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   phone360: { viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   phone430: { viewport: { width: 430, height: 932 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
-  ipad: { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
+  ipad: { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  wide3x: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3 } };
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
@@ -264,6 +265,7 @@ async function interact(browser, base) {
           else if (op === 'overflow') console.log(`interact overflow ${path} ${vp} ${arg}: ` + await page.evaluate(() => { const w = window.innerWidth, out = []; document.querySelectorAll('body *').forEach((el) => { const r = el.getBoundingClientRect(); if (r.width && r.right > w + 1 && out.length < 8) out.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '')) + ' ' + Math.round(r.left) + '-' + Math.round(r.right)); }); return JSON.stringify({ innerWidth: w, scrollWidth: document.documentElement.scrollWidth, scale: window.visualViewport && window.visualViewport.scale, scrollX: window.scrollX, wide: out }); }));
           // fit:selector logs where the element ends against the screen height (from the top of the page)
           else if (op === 'fit') console.log(`interact fit ${path} ${vp} ${arg}: ` + await page.evaluate((s) => { const el = document.querySelector(s); if (!el) return 'missing'; const r = el.getBoundingClientRect(); const b = Math.round(r.bottom + scrollY); return JSON.stringify({ bottom: b, screen: innerHeight, fits: b <= innerHeight }); }, arg));
+          else if (op === 'eshot') logged.push({ name: `interact-${slug(path)}-${vp}-${String(++n).padStart(2, '0')}-e${arg.replace(/[^a-z0-9]+/gi, '').slice(0, 24)}`, data: await page.locator(arg).first().screenshot({ type: 'jpeg', quality: 95, scale: 'device' }) });
           else if (op === 'shot') logged.push({ name: `interact-${slug(path)}-${vp}-${String(++n).padStart(2, '0')}-${arg.replace(/[^a-z0-9]+/gi, '')}`, data: await page.screenshot({ type: 'jpeg', quality: 72, scale: 'css' }) });
         }
       } catch (e) {
