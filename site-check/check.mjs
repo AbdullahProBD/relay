@@ -39,6 +39,10 @@ const FAIL_ON = new Set((process.env.FAIL_ON || 'console,font,pageerror,request,
 // extra screen sizes for interact steps only, picked with '/page@wide|…'
 const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 },
   laptop: { viewport: { width: 1024, height: 768 }, deviceScaleFactor: 1 },
+  hd920: { viewport: { width: 1920, height: 920 }, deviceScaleFactor: 1 },
+  lap800: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
+  lap768: { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 },
+  ipadland: { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   tablet: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
@@ -251,6 +255,8 @@ async function interact(browser, base) {
           else if (op === 'by') { await page.evaluate((a) => { const px = a.endsWith('vh') ? parseFloat(a) / 100 * innerHeight : +a; window.scrollBy({ top: px, behavior: 'instant' }); }, arg); await page.waitForTimeout(500); }
           else if (op === 'state') console.log(`interact state ${path} ${vp} ${arg}: ` + await page.evaluate((s) => { const el = document.querySelector(s); if (!el) return 'missing'; const a = document.activeElement; return JSON.stringify({ expanded: el.getAttribute('aria-expanded'), activedescendant: el.getAttribute('aria-activedescendant'), value: el.value, text: (el.textContent || '').trim().slice(0, 80), focus: a ? (a.id || a.className || a.tagName) : null }); }, arg));
           else if (op === 'overflow') console.log(`interact overflow ${path} ${vp} ${arg}: ` + await page.evaluate(() => { const w = window.innerWidth, out = []; document.querySelectorAll('body *').forEach((el) => { const r = el.getBoundingClientRect(); if (r.width && r.right > w + 1 && out.length < 8) out.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '')) + ' ' + Math.round(r.left) + '-' + Math.round(r.right)); }); return JSON.stringify({ innerWidth: w, scrollWidth: document.documentElement.scrollWidth, scale: window.visualViewport && window.visualViewport.scale, scrollX: window.scrollX, wide: out }); }));
+          // fit:selector logs where the element ends against the screen height (from the top of the page)
+          else if (op === 'fit') console.log(`interact fit ${path} ${vp} ${arg}: ` + await page.evaluate((s) => { const el = document.querySelector(s); if (!el) return 'missing'; const r = el.getBoundingClientRect(); const b = Math.round(r.bottom + scrollY); return JSON.stringify({ bottom: b, screen: innerHeight, fits: b <= innerHeight }); }, arg));
           else if (op === 'shot') logged.push({ name: `interact-${slug(path)}-${vp}-${String(++n).padStart(2, '0')}-${arg.replace(/[^a-z0-9]+/gi, '')}`, data: await page.screenshot({ type: 'jpeg', quality: 72, scale: 'css' }) });
         }
       } catch (e) {
