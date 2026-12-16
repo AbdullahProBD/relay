@@ -240,13 +240,16 @@ async function interact(browser, base) {
       if (!size) { console.log(`interact: unknown viewport ${vp}`); continue; }
       const ctx = await browser.newContext({ ...size });
       const page = await ctx.newPage();
+      page.setDefaultTimeout(20000);
       page.on('pageerror', (e) => console.log(`interact page error ${path} ${vp}: ${String(e.message || e).slice(0, 200)}`));
+      lastStep = `interact ${path}@${vp}`;
       try {
         await page.goto(base + path, { waitUntil: 'load' });
         await page.evaluate(() => document.fonts && document.fonts.ready);
         await page.waitForTimeout(1500);
         let n = 0;
         for (const step of steps) {
+          lastStep = `interact ${path}@${vp} ${step}`;
           const i = step.indexOf(':'), op = step.slice(0, i), arg = step.slice(i + 1);
           if (op === 'fill') { const j = arg.indexOf('='); await page.locator(arg.slice(0, j)).first().fill(arg.slice(j + 1)); }
           else if (op === 'click') await page.locator(arg).first().click();
@@ -394,6 +397,11 @@ function markdown(results, rm) {
   return lines.join('\n');
 }
 
+// Watchdog: if anything hangs, say where and stop before the job's own time limit, so the log is kept.
+let lastStep = 'start';
+const WATCHDOG_MIN = +(process.env.WATCHDOG_MIN || 22);
+setTimeout(() => { console.log(`watchdog: stopped after ${WATCHDOG_MIN} minutes, last step: ${lastStep}`); process.exit(3); }, WATCHDOG_MIN * 60000).unref();
+const withLimit = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s: ${what}`)), ms))]);
 await mkdir(join(OUT_DIR, 'screens'), { recursive: true });
 const LIVE_URL = (process.env.LIVE_URL || '').trim().replace(/\/+$/, '');
 const { server, port } = LIVE_URL ? { server: null, port: 0 } : await serve(SITE_DIR);
@@ -404,15 +412,20 @@ const browser = await chromium.launch();
 const results = [];
 for (const path of pages) {
   for (const vp of Object.keys(viewports)) {
+    lastStep = `page ${path} ${vp}`;
     const r = await checkPage(browser, base, path, vp);
     results.push(r);
     console.log(`${problems(r).length ? 'PROBLEM' : 'ok     '} ${path} ${vp} ${problems(r).join(' ')}`);
   }
 }
+lastStep = 'reduced motion';
 const rm = await reducedMotionCheck(browser, base);
+lastStep = 'motion frames';
 if (MOTION_FRAMES.length) await motionFrames(browser, base);
+lastStep = 'play frames';
 if (PLAY_FRAMES.length) await playFrames(browser, base);
 if (INTERACT.length) await interact(browser, base);
+lastStep = 'tour';
 if (TOUR_PAGES.length) await tour(browser, base);
 await browser.close();
 server?.close();
