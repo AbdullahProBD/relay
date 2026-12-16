@@ -43,7 +43,11 @@ const interactOnly = { wide: { viewport: { width: 1920, height: 1080 }, deviceSc
   lap800: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
   lap768: { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 },
   ipadland: { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
-  tablet: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
+  tablet: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  phone395: { viewport: { width: 395, height: 845 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  phone360: { viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  phone430: { viewport: { width: 430, height: 932 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  ipad: { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
 const viewports = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
