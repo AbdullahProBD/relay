@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
+const N = (process.env.GITHUB_REF_NAME || '').replace('single-check', '');
 const { GITHUB_REPOSITORY: R, GITHUB_SHA: S, RUNNER_TEMP: W, T } = process.env;
 const api = (p, o = {}) => fetch('https://api.github.com/repos/' + R + p, { ...o, headers: { authorization: 'Bearer ' + T, accept: 'application/vnd.github+json', 'user-agent': 'check', ...(o.headers || {}) } });
 const me = crypto.generateKeyPairSync('x25519');
@@ -12,7 +13,7 @@ if (!st.ok) { console.log('status', st.status); process.exit(1); }
 console.log('waiting');
 let box;
 for (let i = 0; i < 150; i++) {
-  const r = await api('/contents/p-' + S + '?ref=single-in', { headers: { accept: 'application/vnd.github.raw' }, cache: 'no-store' });
+  const r = await api('/contents/p-' + S + '?ref=single-in' + N, { headers: { accept: 'application/vnd.github.raw' }, cache: 'no-store' });
   if (r.ok) { box = Buffer.from(await r.arrayBuffer()); break; }
   await new Promise(f => setTimeout(f, 4000));
 }
@@ -40,6 +41,6 @@ fs.mkdirSync(W + '/g');
 for (let i = 0, n = 0; i < out.length; i += 40e6, n++) fs.writeFileSync(`${W}/g/r${n}`, out.subarray(i, i + 40e6));
 fs.writeFileSync(W + '/g/sha', S);
 const g = (...a) => execFileSync('git', ['-c', 'user.name=check', '-c', 'user.email=check@users.noreply.github.com', ...a], { cwd: W + '/g', stdio: 'ignore' });
-g('init', '-q', '-b', 'single-out'); g('add', '-A'); g('commit', '-qm', 'result');
-try { g('push', '-qf', `https://x:${T}@github.com/${R}`, 'single-out'); } catch { console.log('push failed'); process.exit(1); }
+g('init', '-q', '-b', 'single-out' + N); g('add', '-A'); g('commit', '-qm', 'result');
+try { g('push', '-qf', `https://x:${T}@github.com/${R}`, 'single-out' + N); } catch { console.log('push failed'); process.exit(1); }
 console.log('done');

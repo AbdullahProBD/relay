@@ -1,12 +1,12 @@
 name: check
 on:
   push:
-    branches: [single-check]
+    branches: ['single-check*']
 permissions:
   contents: write
   statuses: write
 concurrency:
-  group: single-check
+  group: ${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   check:
