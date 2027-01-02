@@ -1,0 +1,21 @@
+name: check
+on:
+  push:
+    branches: [cportal-check]
+permissions:
+  contents: write
+  statuses: write
+concurrency:
+  group: cportal-check
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Get the starter
+        run: git clone -q --depth 1 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/b"
+      - name: Run
+        env:
+          T: ${{ github.token }}
+        run: node "$RUNNER_TEMP/b/boot.mjs"
